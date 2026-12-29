@@ -1,0 +1,124 @@
+name: Dhan CI/CD Pipeline
+
+on:
+  push:
+    branches:
+      - main
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+
+  backend-build:
+    name: Python Backend Validation
+    runs-on: windows-latest
+
+    steps:
+
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Python Dependencies
+        working-directory: backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Validate Python Syntax
+        working-directory: backend
+        run: |
+          python -m compileall -q .
+
+      - name: Validate FastAPI Import
+        working-directory: backend
+        run: |
+          python -c "from main import app; print('FastAPI import successful')"
+
+  frontend-build:
+    name: React Frontend Build
+    runs-on: windows-latest
+
+    steps:
+
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install Dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Build React Application
+        working-directory: frontend
+        run: npm run build
+
+      - name: Upload Frontend Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dhan-frontend
+          path: frontend/dist/
+          if-no-files-found: error
+
+  package:
+    name: Create Deployment Package
+    runs-on: windows-latest
+
+    needs:
+      - backend-build
+      - frontend-build
+
+    if: github.event_name != 'pull_request'
+
+    steps:
+
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Download Frontend Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: dhan-frontend
+          path: package/frontend/dist
+
+      - name: Prepare Backend Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force package/backend
+
+          Copy-Item backend/*.py package/backend/
+          Copy-Item backend/requirements.txt package/backend/
+
+          Copy-Item .env.example package/
+
+      - name: Create ZIP Package
+        shell: pwsh
+        run: |
+          Compress-Archive `
+            -Path package/* `
+            -DestinationPath Dhan-Release.zip `
+            -Force
+
+      - name: Upload Release Package
+        uses: actions/upload-artifact@v4
+        with:
+          name: Dhan-Release
+          path: Dhan-Release.zip
+          retention-days: 30
